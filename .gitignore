@@ -1,0 +1,12 @@
+# your financial data - never commit
+backend/data/
+*.db
+samples/
+*.csv
+!backend/tests/fixtures/*.csv
+
+backend/.venv/
+__pycache__/
+.pytest_cache/
+frontend/node_modules/
+frontend/dist/

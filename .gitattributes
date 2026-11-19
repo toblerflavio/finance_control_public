@@ -1,0 +1,5 @@
+# keep Unix line endings everywhere (start.sh must not get CRLF on Windows checkouts)
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.db binary
