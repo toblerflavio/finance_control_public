@@ -31,5 +31,27 @@ export function pctChange(cur: number, prev: number): number | null {
   return ((cur - prev) / prev) * 100;
 }
 
-/** "2026" -> "2026", "2026-10" -> "October 2026" */
-export const periodLabel = (p: string) => (p.length === 4 ? p : monthLabel(p));
+/** Weeks run Monday to Sunday (ISO weeks), same as WEEK_START in backend/app/analytics.py. */
+const WEEK_START_OFFSET = 0; // days after Monday
+
+/** First day (Monday) of a week: "2026-W48" -> 2026-11-23 */
+export function weekStart(week: string): Date {
+  const [y, w] = week.split("-W").map(Number);
+  const jan4 = new Date(y, 0, 4); // always in ISO week 1
+  const monday1 = new Date(y, 0, 4 - ((jan4.getDay() + 6) % 7));
+  return new Date(monday1.getFullYear(), monday1.getMonth(), monday1.getDate() + (w - 1) * 7 + WEEK_START_OFFSET);
+}
+
+const dm = new Intl.DateTimeFormat("de-CH", { day: "numeric", month: "numeric" });
+
+/** "2026-W48" -> "Week 48 · 23.11.–29.11.2026" */
+export function weekLabel(week: string, short = false): string {
+  const start = weekStart(week);
+  const end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 6);
+  const num = Number(week.split("-W")[1]);
+  if (short) return `${dm.format(start)}`;
+  return `Week ${num} · ${dm.format(start)}–${dm.format(end)}${end.getFullYear()}`;
+}
+
+/** "2026" -> "2026", "2026-10" -> "October 2026", "2026-W48" -> "Week 48 · 23.11.–29.11.2026" */
+export const periodLabel = (p: string) => (p.includes("-W") ? weekLabel(p) : p.length === 4 ? p : monthLabel(p));

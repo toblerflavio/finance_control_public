@@ -1,5 +1,6 @@
 import { Component, ReactNode, useEffect, useState } from "react";
 import Dashboard from "./pages/Dashboard";
+import ComparePage from "./pages/Compare";
 import Transactions from "./pages/Transactions";
 import RecurringPage from "./pages/Recurring";
 import ImportPage from "./pages/Import";
@@ -30,6 +31,7 @@ export function navigate(page: string, params: Record<string, string | number | 
 
 const PAGES: { id: string; label: string }[] = [
   { id: "dashboard", label: "Overview" },
+  { id: "compare", label: "Compare months" },
   { id: "transactions", label: "Transactions" },
   { id: "recurring", label: "Recurring costs" },
   { id: "eating", label: "Eating out" },
@@ -60,6 +62,9 @@ export default function App() {
 
   let content;
   switch (route.page) {
+    case "compare":
+      content = <ComparePage params={route.params} />;
+      break;
     case "transactions":
       content = <Transactions params={route.params} />;
       break;

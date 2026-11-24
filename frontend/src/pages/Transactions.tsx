@@ -146,6 +146,7 @@ export default function Transactions({ params }: { params: URLSearchParams }) {
       <div className="toolbar">
         <select value={month} onChange={(e) => setFilter({ month: e.target.value })} aria-label="Month">
           <option value="">All months</option>
+          {month.includes("-W") && <option value={month}>{periodLabel(month)}</option>}
           {[...new Set(months.map((m) => m.slice(0, 4)))].map((y) => (
             <option key={y} value={y}>
               Whole year {y}

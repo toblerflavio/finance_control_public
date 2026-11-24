@@ -85,7 +85,8 @@ Import at least 6–12 months, so recurring costs can be detected.
 
 | Page | What it shows |
 |---|---|
-| **Overview** | Month or year: income, spending, savings rate, spending by category, top merchants |
+| **Overview** | Week, month or year: income, spending, savings rate, spending by category, top merchants. Weeks run Monday to Sunday |
+| **Compare months** | A month against your other months: a running month is compared on the same days (e.g. the 1st–20th), against the typical month (median of the 12 before), last month and a year ago; per category, with an estimate for the whole month |
 | **Transactions** | Search, filter and recategorise transactions, also many at once |
 | **Recurring costs** | Subscriptions and bills with their monthly and yearly cost, price increases, cancelled ones |
 | **Eating out** | Restaurants and takeaway, alone vs. with friends, money friends paid back via TWINT, an optional monthly limit |
@@ -140,7 +141,8 @@ backend/   FastAPI + SQLite (Python)
   app/normalize.py   merchant name cleanup
   app/defaults.py    default categories, rules, merchant aliases
   app/recurring.py   recurring payment detection
-  app/analytics.py   monthly summaries
+  app/analytics.py   weekly / monthly / yearly summaries
+  app/compare.py     month comparison
 frontend/  React + Vite + Recharts
 ```
 

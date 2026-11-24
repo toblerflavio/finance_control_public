@@ -606,3 +606,97 @@ def test_merchant_spellings_are_one_subscription(client):
     c.close()
     items = [r for r in client.get("/api/recurring").json() if r["merchant"].lower().startswith("salt mobile")]
     assert len(items) == 1 and items[0]["merchant"] == "Salt Mobile SA" and items[0]["occurrences"] == 6
+
+
+# ---------------------------------------------------------------- weeks and month comparison
+
+def _spending_db(tmp_path, monkeypatch, rows):
+    from app import db
+
+    monkeypatch.setenv("FINANCE_DB", str(tmp_path / "cmp.db"))
+    db.init_db()
+    c = db.connect()
+    cats = {r["name"]: r["id"] for r in c.execute("SELECT id, name FROM categories")}
+    c.execute("INSERT INTO accounts(name, kind) VALUES ('SGKB Account', 'bank')")
+    for i, (d, cents, merchant, cat) in enumerate(rows):
+        c.execute(
+            """INSERT INTO transactions(account_id, external_id, date, amount_cents, raw_text, merchant, tx_type, category_id, category_source)
+               VALUES (1, ?, ?, ?, ?, ?, 'card', ?, 'rule')""",
+            (f"x{i}", d, cents, merchant, merchant, cats[cat]),
+        )
+    c.commit()
+    return c
+
+
+def test_week_periods(tmp_path, monkeypatch):
+    from app import analytics
+
+    rows = [
+        ("2026-11-16", -4000, "Coop", "Groceries"),  # Monday: first day of W47
+        ("2026-11-22", -1000, "avec", "Groceries"),  # Sunday: last day of W47
+        ("2026-11-23", -2500, "Coop", "Groceries"),  # Monday: first day of W48
+        ("2026-11-15", -700, "Coop", "Groceries"),  # Sunday before: still W46
+        ("2025-12-29", -1000, "Coop", "Groceries"),  # a Monday that belongs to 2026-W01
+    ]
+    c = _spending_db(tmp_path, monkeypatch, rows)
+    assert analytics.period_bounds("2026-W47") == ("2026-11-16", "2026-11-23")
+    assert analytics.week_of(date(2026, 11, 25)) == "2026-W48"
+    assert analytics.shift_period("2026-W01", -1) == "2025-W52"
+    assert [w["week"] for w in analytics.weeks(c)] == ["2026-W48", "2026-W47", "2026-W46", "2026-W01"]
+    assert analytics.weeks(c)[1] == {"week": "2026-W47", "start": "2026-11-16", "end": "2026-11-22"}
+    s = analytics.summary(c, "2026-W47")
+    assert s["kind"] == "week" and s["totals"]["expenses"] == 50.0 and s["previous_totals"]["expenses"] == 7.0
+    nxt = analytics.summary(c, "2026-W48")
+    assert nxt["previous_totals"]["expenses"] == 50.0 and nxt["in_progress_until"] == "2026-11-23"
+    trend = analytics.week_trend(c, 3, until="2026-W48")
+    assert [(p["week"], p["expenses"]) for p in trend] == [("2026-W46", 7.0), ("2026-W47", 50.0), ("2026-W48", 25.0)]
+    c.close()
+
+    from app.main import app
+
+    with TestClient(app) as client:
+        assert client.get("/api/summary", params={"month": "2026-W47"}).json()["totals"]["expenses"] == 50.0
+        assert client.get("/api/summary", params={"month": "2026-W60"}).status_code == 422
+        txs = client.get("/api/transactions", params={"month": "2026-W47"}).json()
+        assert sorted(t["date"] for t in txs) == ["2026-11-16", "2026-11-22"]
+
+
+def test_compare_months(tmp_path, monkeypatch):
+    from app import compare
+
+    rows = []
+    # October starts on the 5th (partial), then 12 complete months: groceries 100 on the 5th and 100 on the 25th, rent 1000 on the 28th
+    for m in ["2025-10", "2025-11", "2025-12"] + [f"2026-{i:02d}" for i in range(1, 11)]:
+        rows += [(f"{m}-05", -10000, "Coop", "Groceries"), (f"{m}-25", -10000, "Coop", "Groceries"),
+                 (f"{m}-28", -100000, "Landlord", "Housing & Utilities")]
+    rows.append(("2026-02-10", -1500000, "Gemeinde", "Taxes & Government"))  # yearly tax: an outlier
+    # November so far (data up to the 20th): groceries 300, and the bimonthly insurance came early
+    rows += [("2026-11-03", -30000, "Coop", "Groceries"), ("2026-11-02", -90000, "Insurer", "Health & Insurance"),
+             ("2026-11-20", -1000, "avec", "Groceries")]
+    # the insurance is usually paid at the end of every second month
+    rows += [(f"2026-{i:02d}-30", -90000, "Insurer", "Health & Insurance") for i in (4, 6, 8, 10)]
+    c = _spending_db(tmp_path, monkeypatch, rows)
+
+    o = compare.compare(c, "2026-11")
+    assert o["in_progress"] and o["cutoff_day"] == 20
+    assert o["typical_months"][0] == "2025-11" and o["typical_months"][-1] == "2026-10"
+    t = o["total"]
+    assert t["part"] == 1210.0
+    # typical first 20 days = 100 (the tax month doesn't move the median)
+    assert t["typical_part"] == 100.0 and t["rank"]["pos"] == 2
+    groc = next(x for x in o["categories"] if x["category"] == "Groceries")
+    assert groc["part"] == 310.0 and groc["typical_part"] == 100.0 and groc["rank"] == {"pos": 1, "of": 13}
+    assert groc["estimate"] == 410.0  # + the 100 that usually comes after the 20th
+    health = next(x for x in o["categories"] if x["category"] == "Health & Insurance")
+    assert health["estimate"] == 900.0  # the early premium isn't expected a second time
+    rent = next(x for x in o["categories"] if x["category"] == "Housing & Utilities")
+    assert rent["part"] == 0 and rent["estimate"] == 1000.0
+    assert t["estimate"] == 900.0 + 410.0 + 1000.0
+    assert t["previous"]["month"] == "2026-10" and t["last_year"]["month"] == "2025-11"
+    assert [p["merchant"] for p in o["big_payments"]] == ["Insurer", "Coop"]
+
+    # a complete month is compared as a whole
+    oct_ = compare.compare(c, "2026-10")
+    assert not oct_["in_progress"] and oct_["total"]["part"] == oct_["total"]["full"] == 2100.0
+    assert "estimate" not in oct_["total"]
+    c.close()

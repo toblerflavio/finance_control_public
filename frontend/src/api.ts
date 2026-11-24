@@ -40,8 +40,8 @@ export interface Totals {
 }
 
 export interface Summary {
-  month: string; // "2026-10" or "2026"
-  kind: "month" | "year";
+  month: string; // "2026-W48", "2026-10" or "2026"
+  kind: "week" | "month" | "year";
   months_with_data: number;
   previous_months_with_data: number;
   in_progress_until: string | null;
@@ -66,6 +66,52 @@ export interface TrendPoint {
   income?: number;
   expenses: number;
   savings?: number;
+}
+
+export interface WeekInfo {
+  week: string; // "2026-W48"
+  start: string; // Monday
+  end: string; // Sunday
+}
+
+export interface WeekTrendPoint {
+  week: string;
+  start: string;
+  income?: number;
+  expenses: number;
+  savings?: number;
+}
+
+/** A month (or category) compared with the others; "part" = the 1st up to cutoff_day. */
+export interface CompareStats {
+  part: number;
+  full: number | null; // null while the month is still running
+  typical_part: number | null;
+  typical_full: number | null;
+  min_part: number | null;
+  max_part: number | null;
+  rank: { pos: number; of: number }; // 1 = highest
+  previous: { month: string; part: number; full: number } | null;
+  last_year: { month: string; part: number; full: number } | null;
+  estimate?: number; // full month, only while it's running
+}
+
+export interface Comparison {
+  month: string | null;
+  in_progress: boolean;
+  data_until: string;
+  cutoff_day: number;
+  days_in_month: number;
+  typical_months: string[];
+  total: CompareStats;
+  income: { part: number; typical_full: number | null };
+  months: { month: string; part: number; full: number; complete: boolean }[];
+  categories: (CompareStats & {
+    category: string;
+    category_id: number | null;
+    history: { month: string; part: number; full: number }[];
+  })[];
+  big_payments: { id: number; date: string; merchant: string; category: string; amount: number }[];
 }
 
 export interface Recurring {
@@ -226,7 +272,11 @@ export const api = {
   summary: (month: string) => request<Summary>(`/api/summary${qs({ month })}`),
   trend: (months = 12, category_id?: number | null, until?: string) =>
     request<TrendPoint[]>(`/api/trend${qs({ months, category_id, until })}`),
-  transactions: (f: { month?: string; /* month or year */ category_id?: number | null; uncategorized?: boolean; merchant?: string; q?: string }) =>
+  weeks: () => request<WeekInfo[]>("/api/weeks"),
+  weekTrend: (weeks = 12, category_id?: number | null, until?: string) =>
+    request<WeekTrendPoint[]>(`/api/trend/weeks${qs({ weeks, category_id, until })}`),
+  compare: (month?: string) => request<Comparison>(`/api/compare${qs({ month })}`),
+  transactions: (f: { month?: string; /* week, month or year */ category_id?: number | null; uncategorized?: boolean; merchant?: string; q?: string }) =>
     request<Transaction[]>(`/api/transactions${qs(f)}`),
   updateTransaction: (id: number, body: { category_id?: number | null; note?: string; remember?: boolean }) =>
     request<{ recategorized: number }>(`/api/transactions/${id}`, json("PATCH", body)),

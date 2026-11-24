@@ -20,6 +20,7 @@ CATEGORIES: list[tuple[str, str]] = [
     ("Hobbies & Games", "expense"),
     ("Shopping & Clothing", "expense"),
     ("Leisure & Travel", "expense"),
+    ("Gifts", "expense"),  # no rules: presents can't be told apart from other purchases
     ("Taxes & Government", "expense"),
     ("Donations", "expense"),
     ("Cash Withdrawals", "expense"),

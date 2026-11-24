@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import analytics, csvmap, eating, fx, patterns, savings
+from . import analytics, compare, csvmap, eating, fx, patterns, savings
 from .categorize import CompiledRule, compile_rule, recategorize_all
 from .db import init_db, reset_data, session, set_setting
 from .importer import NeedsMapping, import_file
@@ -200,7 +200,7 @@ def data_status():
 
 @app.get("/api/transactions")
 def transactions(
-    month: str | None = Query(None, pattern=r"^\d{4}(-\d{2})?$"),  # a month or a whole year
+    month: str | None = Query(None, pattern=r"^\d{4}(-\d{2}|-W\d{2})?$"),  # a week, a month or a whole year
     category_id: int | None = None,
     uncategorized: bool = False,
     account_id: int | None = None,
@@ -210,6 +210,7 @@ def transactions(
 ):
     where, params = [], []
     if month:
+        _check_week(month)
         start, end = analytics.period_bounds(month)
         where += ["t.date >= ?", "t.date < ?"]
         params += [start, end]
@@ -447,8 +448,45 @@ def months():
         return analytics.months(conn)
 
 
+PERIOD = r"^\d{4}(-\d{2}|-W\d{2})?$"  # a year, a month or an ISO week
+
+
+@app.get("/api/weeks")
+def weeks():
+    with session() as conn:
+        return analytics.weeks(conn)
+
+
+@app.get("/api/trend/weeks")
+def week_trend(
+    weeks: int = Query(12, ge=1, le=104),
+    category_id: int | None = None,
+    until: str | None = Query(None, pattern=r"^\d{4}-W\d{2}$"),
+):
+    if until:
+        _check_week(until)
+    with session() as conn:
+        return analytics.week_trend(conn, weeks, category_id, until)
+
+
+@app.get("/api/compare")
+def compare_months(month: str | None = Query(None, pattern=r"^\d{4}-\d{2}$")):
+    with session() as conn:
+        return compare.compare(conn, month)
+
+
+def _check_week(period: str | None) -> None:
+    """'2026-W60' matches the pattern but isn't a week."""
+    if period and analytics.is_week(period):
+        try:
+            analytics.week_start(period)
+        except ValueError:
+            raise HTTPException(422, f"no such week: {period}")
+
+
 @app.get("/api/summary")
-def summary(month: str = Query(..., pattern=r"^\d{4}(-\d{2})?$")):
+def summary(month: str = Query(..., pattern=PERIOD)):
+    _check_week(month)
     with session() as conn:
         return analytics.summary(conn, month)
 

@@ -1,12 +1,15 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
-import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { api, Recurring, Summary, TrendPoint } from "../api";
+import { Bar, BarChart, CartesianGrid, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { api, Recurring, Summary, TrendPoint, WeekInfo, WeekTrendPoint } from "../api";
 import { groupRecurring } from "./Recurring";
-import { compact, day, money, money0, monthLabel, monthShortLabel, pctChange, periodLabel, cur } from "../format";
+import { compact, day, money, money0, monthLabel, monthShortLabel, pctChange, periodLabel, weekLabel, cur } from "../format";
 import { navigate } from "../App";
 
 export default function Dashboard({ params }: { params: URLSearchParams }) {
   const [months, setMonths] = useState<string[] | null>(null);
+  const [weeks, setWeeks] = useState<WeekInfo[]>([]);
+  const [weekTrend, setWeekTrend] = useState<WeekTrendPoint[]>([]);
+  const [catWeekTrend, setCatWeekTrend] = useState<WeekTrendPoint[] | null>(null);
   const [summary, setSummary] = useState<Summary | null>(null);
   const [trend, setTrend] = useState<TrendPoint[]>([]);
   const [catTrend, setCatTrend] = useState<TrendPoint[] | null>(null);
@@ -14,11 +17,13 @@ export default function Dashboard({ params }: { params: URLSearchParams }) {
   const [notCancelled, setNotCancelled] = useState<Recurring[]>([]);
 
   const yearParam = params.get("year");
-  const isYear = yearParam !== null;
+  const weekParam = params.get("week");
+  const isWeek = weekParam !== null;
+  const isYear = !isWeek && yearParam !== null;
   const years = useMemo(() => [...new Set((months ?? []).map((m) => m.slice(0, 4)))], [months]);
   const month = params.get("month") ?? months?.[0] ?? null;
-  // the period shown: a month ("2026-10") or a whole year ("2026")
-  const period = isYear ? yearParam || years[0] || null : month;
+  // the period shown: a week ("2026-W48"), a month ("2026-10") or a whole year ("2026")
+  const period = isWeek ? weekParam || weeks[0]?.week || null : isYear ? yearParam || years[0] || null : month;
   // trend charts end with the viewed year's December (or the newest month)
   const trendUntil = isYear && period ? `${period}-12` : undefined;
   const selectedCat = params.get("category");
@@ -26,6 +31,7 @@ export default function Dashboard({ params }: { params: URLSearchParams }) {
 
   useEffect(() => {
     api.months().then(setMonths).catch((e) => setError(String(e)));
+    api.weeks().then(setWeeks).catch(() => {});
     api
       .recurring()
       .then((r) => setNotCancelled(groupRecurring(r).chargedAfterCancel))
@@ -46,6 +52,17 @@ export default function Dashboard({ params }: { params: URLSearchParams }) {
     api.trend(12, selectedCatId, trendUntil).then(setCatTrend).catch(() => setCatTrend(null));
   }, [selectedCatId, trendUntil]);
 
+  // week view: the 12 weeks up to the one shown
+  const weekUntil = isWeek ? period ?? undefined : undefined;
+  useEffect(() => {
+    if (!isWeek || !weekUntil) return;
+    api.weekTrend(12, null, weekUntil).then(setWeekTrend).catch(() => {});
+  }, [isWeek, weekUntil]);
+  useEffect(() => {
+    if (!isWeek || !weekUntil || selectedCatId == null) return setCatWeekTrend(null);
+    api.weekTrend(12, selectedCatId, weekUntil).then(setCatWeekTrend).catch(() => setCatWeekTrend(null));
+  }, [isWeek, weekUntil, selectedCatId]);
+
   if (error) return <p className="error">Could not reach the backend: {error}</p>;
   if (months === null) return null;
   if (months.length === 0)
@@ -58,10 +75,16 @@ export default function Dashboard({ params }: { params: URLSearchParams }) {
       </div>
     );
 
-  const list = isYear ? years : months;
+  const list = isWeek ? weeks.map((w) => w.week) : isYear ? years : months;
   const idx = period ? list.indexOf(period) : 0;
-  const go = (p: string) => navigate("dashboard", isYear ? { year: p } : { month: p });
-  const unit = isYear ? "year" : "month";
+  const unit = isWeek ? "week" : isYear ? "year" : "month";
+  const go = (p: string) => navigate("dashboard", { [unit]: p });
+  // switching views keeps roughly the same point in time
+  const shownWeek = isWeek ? weeks.find((w) => w.week === period) : undefined;
+  const anchorMonth = shownWeek ? shownWeek.start.slice(0, 7) : isYear ? months.find((m) => m.startsWith(period ?? "")) : month;
+  const toMonth = anchorMonth && months.includes(anchorMonth) ? anchorMonth : months[0];
+  const toYear = (anchorMonth ?? years[0] ?? "").slice(0, 4);
+  const toWeek = (weeks.find((w) => w.start.slice(0, 7) === anchorMonth || w.end.slice(0, 7) === anchorMonth) ?? weeks[0])?.week;
 
   return (
     <>
@@ -73,24 +96,27 @@ export default function Dashboard({ params }: { params: URLSearchParams }) {
             {summary?.month === period && summary?.in_progress_until && (
               <>
                 {" "}
-                {isYear ? "Year" : "Month"} in progress: data up to {day(summary.in_progress_until)}.
+                {isWeek ? "Week" : isYear ? "Year" : "Month"} in progress: data up to {day(summary.in_progress_until)}.
               </>
             )}
           </p>
         </div>
         <div className="toolbar" style={{ margin: 0 }}>
           <div className="seg" role="group" aria-label="Period">
-            <button className={`btn small ${!isYear ? "on" : ""}`} onClick={() => navigate("dashboard", { month: month ?? undefined })}>
+            <button className={`btn small ${isWeek ? "on" : ""}`} disabled={!toWeek} onClick={() => navigate("dashboard", { week: toWeek })}>
+              Week
+            </button>
+            <button className={`btn small ${!isYear && !isWeek ? "on" : ""}`} onClick={() => navigate("dashboard", { month: toMonth })}>
               Month
             </button>
-            <button className={`btn small ${isYear ? "on" : ""}`} onClick={() => navigate("dashboard", { year: (month ?? years[0] ?? "").slice(0, 4) })}>
+            <button className={`btn small ${isYear ? "on" : ""}`} onClick={() => navigate("dashboard", { year: toYear })}>
               Year
             </button>
           </div>
           <button className="btn" disabled={idx >= list.length - 1} onClick={() => go(list[idx + 1])} aria-label={`Previous ${unit}`}>
             ←
           </button>
-          <select value={period ?? ""} onChange={(e) => go(e.target.value)} aria-label={isYear ? "Year" : "Month"}>
+          <select value={period ?? ""} onChange={(e) => go(e.target.value)} aria-label={unit}>
             {list.map((m) => (
               <option key={m} value={m}>
                 {periodLabel(m)}
@@ -125,7 +151,14 @@ export default function Dashboard({ params }: { params: URLSearchParams }) {
         </>
       )}
 
-      {catTrend && selectedCatId != null ? (
+      {isWeek && period ? (
+        <WeekTrendCard
+          data={catWeekTrend && selectedCatId != null ? catWeekTrend : weekTrend}
+          week={period}
+          name={selectedCatId != null ? summary?.categories.find((c) => c.category_id === selectedCatId)?.category ?? null : null}
+          onClose={() => navigate("dashboard", { week: period })}
+        />
+      ) : catTrend && selectedCatId != null ? (
         <CategoryTrendCard
           data={catTrend}
           name={summary?.categories.find((c) => c.category_id === selectedCatId)?.category ?? "Category"}
@@ -149,7 +182,7 @@ function prevScale(s: Summary): { factor: number; note: string } {
 
 function Delta({ cur, prev, upIsGood, unit, note = "" }: { cur: number; prev: number; upIsGood: boolean; unit: string; note?: string }) {
   const pct = pctChange(cur, prev);
-  if (pct === null) return <div className="delta">no data for last {unit}</div>;
+  if (pct === null) return <div className="delta">{cur === 0 ? `none last ${unit} either` : `nothing last ${unit}`}</div>;
   const up = pct > 0;
   const cls = Math.abs(pct) < 1 ? "" : up === upIsGood ? "down-good" : "up-bad";
   return (
@@ -201,7 +234,9 @@ function Tiles({ s }: { s: Summary }) {
             ? `${t.savings_rate.toFixed(0)}% of income`
             : t.income === 0
               ? `no income booked this ${unit}`
-              : "salary probably not booked yet"}
+              : unit === "week"
+                ? "no salary this week"
+                : "salary probably not booked yet"}
         </div>
       </div>
       <div className="tile">
@@ -235,7 +270,7 @@ function Tiles({ s }: { s: Summary }) {
 function CategoryBreakdown({ s, selected }: { s: Summary; selected: number | null }) {
   const month = s.month; // the period: month or year
   const unit = s.kind;
-  const periodKey = s.kind === "year" ? "year" : "month";
+  const periodKey = s.kind;
   const { factor, note } = prevScale(s);
   // amount < 0 = more refunds than spending in that category this month
   const rows = s.categories
@@ -248,7 +283,8 @@ function CategoryBreakdown({ s, selected }: { s: Summary; selected: number | nul
         <h2>Spending by category</h2>
         <div className="legend">
           <span>
-            <i className="swatch" style={{ background: "var(--series-1)" }} /> {s.kind === "year" ? month : monthShortLabel(month)}
+            <i className="swatch" style={{ background: "var(--series-1)" }} />{" "}
+            {s.kind === "year" ? month : s.kind === "week" ? `Week ${Number(month.split("-W")[1])}` : monthShortLabel(month)}
           </span>
           <span>
             <i className="tick-swatch" /> last {unit}
@@ -275,7 +311,7 @@ function CategoryBreakdown({ s, selected }: { s: Summary; selected: number | nul
                 </button>
                 <div
                   className="track"
-                  title={`${c.category}: ${money(c.amount)} (${c.count} payments) · last ${unit} ${money(c.previous)}${c.avg_3m != null ? ` · 3-month avg ${money(c.avg_3m)}` : ""}`}
+                  title={`${c.category}: ${money(c.amount)} (${c.count} payments) · last ${unit} ${money(c.previous)}${c.avg_3m != null ? ` · ${s.kind === "week" ? "4-week" : "3-month"} avg ${money(c.avg_3m)}` : ""}`}
                 >
                   <div className={`bar ${c.category_id == null ? "muted" : ""}`} style={{ width: `${(Math.max(0, c.amount) / max) * 100}%` }} />
                   {c.previous > 0 && <div className="prev-mark" style={{ left: `calc(${(c.previous / max) * 100}% - 1px)` }} />}
@@ -465,6 +501,76 @@ function CategoryTrendCard({ data, name, onClose, month }: { data: TrendPoint[];
             <YAxis tickFormatter={compact} width={56} {...axisProps} axisLine={false} />
             <Tooltip content={<ChartTip />} cursor={{ fill: "var(--surface-2)" }} />
             <Bar dataKey="expenses" name={name} fill="var(--series-1)" maxBarSize={24} radius={[4, 4, 0, 0]} />
+          </BarChart>
+        </ResponsiveContainer>
+      </div>
+    </section>
+  );
+}
+
+/** Spending per week (or one category per week) for the 12 weeks up to the week shown. */
+function WeekTrendCard({ data, week, name, onClose }: { data: WeekTrendPoint[]; week: string; name: string | null; onClose: () => void }) {
+  // the average of the weeks before the one shown (which may still be running)
+  const before = data.filter((d) => d.week !== week);
+  const avg = before.length ? before.reduce((s, d) => s + d.expenses, 0) / before.length : 0;
+  const tick = ({ x, y, payload }: { x?: number | string; y?: number | string; payload?: { value: string } }) => (
+    <text
+      x={x}
+      y={Number(y) + 14}
+      textAnchor="middle"
+      fontSize={12}
+      fill={payload?.value === week ? "var(--text)" : "var(--muted)"}
+      fontWeight={payload?.value === week ? 600 : 400}
+    >
+      {payload ? `W${Number(payload.value.split("-W")[1])}` : ""}
+    </text>
+  );
+  return (
+    <section className="card">
+      <div className="card-head">
+        <div>
+          <h2>{name ? `${name} per week` : "Spending per week"}</h2>
+          <span className="sub">
+            last {data.length} weeks · {before.length} weeks before averaged {money0(avg)} {cur()} (dashed line) · click a week to open it
+          </span>
+        </div>
+        {name && (
+          <button className="btn small" onClick={onClose}>
+            Back to all spending
+          </button>
+        )}
+      </div>
+      <div style={{ height: 260 }}>
+        <ResponsiveContainer>
+          <BarChart
+            data={data}
+            margin={{ top: 8, right: 8, bottom: 0, left: 0 }}
+            onClick={(e) => {
+              const w = (e as { activeLabel?: string } | null)?.activeLabel;
+              if (w) navigate("dashboard", { week: w });
+            }}
+          >
+            <CartesianGrid vertical={false} stroke="var(--grid)" />
+            <XAxis dataKey="week" {...axisProps} tick={tick} />
+            <YAxis tickFormatter={compact} width={56} {...axisProps} axisLine={false} />
+            <Tooltip
+              cursor={{ fill: "var(--surface-2)" }}
+              content={({ active, payload, label }) =>
+                active && payload?.length && label ? (
+                  <div className="chart-tooltip">
+                    <div className="t">{weekLabel(String(label))}</div>
+                    <div className="row">
+                      <span>
+                        <i className="swatch" style={{ background: "var(--series-1)" }} /> {name ?? "Spending"}
+                      </span>
+                      <b>{money(Number(payload[0].value))}</b>
+                    </div>
+                  </div>
+                ) : null
+              }
+            />
+            {avg > 0 && <ReferenceLine y={avg} stroke="var(--text-2)" strokeDasharray="4 4" />}
+            <Bar dataKey="expenses" name={name ?? "Spending"} fill="var(--series-1)" maxBarSize={28} radius={[4, 4, 0, 0]} style={{ cursor: "pointer" }} />
           </BarChart>
         </ResponsiveContainer>
       </div>
