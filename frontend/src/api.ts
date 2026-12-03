@@ -55,7 +55,7 @@ export interface Summary {
     previous: number;
     avg_3m: number | null;
   }[];
-  top_merchants: { merchant: string; category: string; amount: number; count: number }[];
+  merchants: { merchant: string; category: string; amount: number; count: number }[];
   uncategorized_count: number;
   savings_category_id: number | null;
   withdrawn_for_taxes: number;
@@ -208,6 +208,9 @@ export interface Rule {
   category: string;
   priority: number;
   source: "default" | "user";
+  /** size of the amount in cents of the main currency (sign ignored): from min (inclusive) to below max */
+  amount_min_cents: number | null;
+  amount_max_cents: number | null;
 }
 
 export interface ImportResult {

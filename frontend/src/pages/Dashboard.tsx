@@ -146,7 +146,7 @@ export default function Dashboard({ params }: { params: URLSearchParams }) {
           <Tiles s={summary} />
           <div className="grid">
             <CategoryBreakdown s={summary} selected={selectedCatId} />
-            <TopMerchants s={summary} />
+            <Merchants s={summary} />
           </div>
         </>
       )}
@@ -342,21 +342,23 @@ function CategoryBreakdown({ s, selected }: { s: Summary; selected: number | nul
   );
 }
 
-function TopMerchants({ s }: { s: Summary }) {
+function Merchants({ s }: { s: Summary }) {
   const month = s.month;
   return (
     <section className="card">
       <div className="card-head">
-        <h2>Top merchants</h2>
-        <span className="sub">by spending</span>
+        <h2>Merchants</h2>
+        <span className="sub">
+          {s.merchants.length > 0 && `${s.merchants.length} · `}by spending
+        </span>
       </div>
-      {s.top_merchants.length === 0 ? (
+      {s.merchants.length === 0 ? (
         <div className="empty">Nothing yet.</div>
       ) : (
-        <div className="table-wrap">
+        <div className="table-wrap scroll-list">
           <table>
             <tbody>
-              {s.top_merchants.map((m) => (
+              {s.merchants.map((m) => (
                 <tr
                   key={m.merchant}
                   className="clickable"

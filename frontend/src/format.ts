@@ -42,6 +42,20 @@ export function weekStart(week: string): Date {
   return new Date(monday1.getFullYear(), monday1.getMonth(), monday1.getDate() + (w - 1) * 7 + WEEK_START_OFFSET);
 }
 
+/** The week a day belongs to: Wednesday 25.11.2026 -> "2026-W48" (the week that started Monday 23.11.) */
+export function weekOf(d: Date): string {
+  const start = new Date(d.getFullYear(), d.getMonth(), d.getDate() - (((d.getDay() + 6) % 7) - WEEK_START_OFFSET + 7) % 7);
+  // ISO week of that first day: the week's Thursday decides the year
+  const thu = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 3 - ((start.getDay() + 6) % 7));
+  const dayOfYear = (Date.UTC(thu.getFullYear(), thu.getMonth(), thu.getDate()) - Date.UTC(thu.getFullYear(), 0, 1)) / 86400000;
+  return `${thu.getFullYear()}-W${String(Math.floor(dayOfYear / 7) + 1).padStart(2, "0")}`;
+}
+
+/** The last complete week before today's: on Thursday 3.12.2026 -> "2026-W48" (Monday 23.11.–Sunday 29.11.) */
+export function lastWeek(today = new Date()): string {
+  return weekOf(new Date(today.getFullYear(), today.getMonth(), today.getDate() - 7));
+}
+
 const dm = new Intl.DateTimeFormat("de-CH", { day: "numeric", month: "numeric" });
 
 /** "2026-W48" -> "Week 48 · 23.11.–29.11.2026" */

@@ -31,7 +31,10 @@ CREATE TABLE IF NOT EXISTS rules (
     match_type  TEXT NOT NULL DEFAULT 'contains' CHECK (match_type IN ('contains', 'regex', 'merchant')),
     category_id INTEGER NOT NULL REFERENCES categories(id) ON DELETE CASCADE,
     priority    INTEGER NOT NULL DEFAULT 0,
-    source      TEXT NOT NULL DEFAULT 'user' CHECK (source IN ('default', 'user'))
+    source      TEXT NOT NULL DEFAULT 'user' CHECK (source IN ('default', 'user')),
+    -- optional amount limits (size of the amount in cents, sign ignored): min inclusive, max exclusive
+    amount_min_cents INTEGER,
+    amount_max_cents INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS imports (
@@ -155,6 +158,43 @@ def _migrate(conn: sqlite3.Connection) -> None:
             conn.execute("ALTER TABLE transactions ADD COLUMN fx_pending INTEGER NOT NULL DEFAULT 0")
         conn.execute("UPDATE transactions SET account_amount_cents = amount_cents WHERE account_amount_cents IS NULL")
         conn.execute("PRAGMA user_version = 6")
+    if version < 7:
+        cols = {r["name"] for r in conn.execute("PRAGMA table_info(rules)")}
+        for col in ("amount_min_cents", "amount_max_cents"):
+            if col not in cols:
+                conn.execute(f"ALTER TABLE rules ADD COLUMN {col} INTEGER")
+        _unify_merchant_spellings(conn)
+        conn.execute("PRAGMA user_version = 7")
+
+
+def _unify_merchant_spellings(conn: sqlite3.Connection) -> None:
+    """v7: one spelling per merchant. Names that were title-cased from ALL CAPS get the better
+    casing ("Serafe Ag" -> "Serafe AG"), and spellings that differ only in capital letters
+    are merged ("Streamflix" -> "StreamFlix")."""
+    from collections import Counter
+
+    from .normalize import preferred_spelling, smart_title
+
+    counts = Counter({r[0]: r[1] for r in conn.execute("SELECT merchant, COUNT(*) FROM transactions GROUP BY merchant")})
+
+    def recased(m: str) -> str:
+        better = smart_title(m.upper())
+        return better if m == m.title() and better != m else m
+
+    groups: dict[str, Counter] = {}
+    for m, n in counts.items():
+        groups.setdefault(recased(m).lower(), Counter())[recased(m)] += n
+    for m in counts:
+        target = preferred_spelling(groups[recased(m).lower()])
+        if target == m:
+            continue
+        conn.execute("UPDATE transactions SET merchant = ? WHERE merchant = ?", (target, m))
+        conn.execute("UPDATE recurring_marks SET merchant = ? WHERE merchant = ?", (target, m))
+    # decisions that became exact duplicates through the merge
+    conn.execute(
+        """DELETE FROM recurring_marks WHERE id NOT IN (
+               SELECT MIN(id) FROM recurring_marks GROUP BY merchant, frequency, amount, status)"""
+    )
 
 
 def _name_youtube_premium(conn: sqlite3.Connection) -> None:

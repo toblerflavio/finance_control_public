@@ -1,6 +1,6 @@
 import sqlite3
 
-from .categorize import categorize, load_rules
+from .categorize import categorize, load_rules, recategorize_all
 from . import csvmap, fx
 from .parsers import ACCOUNT_FOR_FORMAT, ImportFormatError, ParsedTx, ParseResult, decode, parse
 
@@ -31,9 +31,12 @@ def import_file(conn: sqlite3.Connection, filename: str, content: bytes) -> dict
     )
     import_id = cur.lastrowid
     rules = load_rules(conn)
+    # one spelling per merchant: a name that only differs in capital letters joins the existing one
+    spelling = {r[0].lower(): r[0] for r in conn.execute("SELECT DISTINCT merchant FROM transactions")}
     new = dup = 0
     for tx in result.transactions:
-        cat = categorize(rules, tx.merchant, tx.raw_text)
+        tx.merchant = spelling.setdefault(tx.merchant.lower(), tx.merchant)
+        cat = categorize(rules, tx.merchant, tx.raw_text, tx.amount_cents)
         cur = conn.execute(
             """INSERT OR IGNORE INTO transactions
                (account_id, import_id, external_id, date, booking_date, amount_cents, currency, account_amount_cents,
@@ -53,6 +56,8 @@ def import_file(conn: sqlite3.Connection, filename: str, content: bytes) -> dict
     conn.execute("UPDATE imports SET rows_new = ?, rows_dup = ? WHERE id = ?", (new, dup, import_id))
     main = fx.main_currency(conn)
     converted = fx.after_import(conn) if any(t.currency != main for t in result.transactions) else {}
+    if converted and any(r.amount_min_cents is not None or r.amount_max_cents is not None for r in rules):
+        recategorize_all(conn)  # amount limits are in the main currency: check them again on the converted amounts
     dates = [t.date for t in result.transactions]
     return {
         "import_id": import_id,

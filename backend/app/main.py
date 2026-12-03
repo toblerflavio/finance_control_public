@@ -140,6 +140,7 @@ def currency_set(body: MainCurrency):
     try:
         with session() as conn:
             fx.set_main(conn, body.main.upper())
+            recategorize_all(conn)  # rule amount limits are in the main currency
             return fx.status(conn)
     except ValueError as e:
         raise HTTPException(400, str(e))
@@ -154,6 +155,7 @@ def currency_rates():
         with session() as conn:
             fx.update_rates(conn)
             fx.recalculate(conn)
+            recategorize_all(conn)  # rule amount limits are in the main currency
             return fx.status(conn)
     except fx.RatesUnavailable as e:
         raise HTTPException(503, str(e))
@@ -279,8 +281,10 @@ def update_transaction(tx_id: int, body: TxUpdate):
         changed = 0
         if "category_id" in fields:
             if body.remember and body.category_id is not None:
+                # rules with an amount limit for this merchant stay: they still win for their amounts
                 conn.execute(
-                    "DELETE FROM rules WHERE source = 'user' AND match_type = 'merchant' AND pattern = ?",
+                    """DELETE FROM rules WHERE source = 'user' AND match_type = 'merchant' AND pattern = ?
+                       AND amount_min_cents IS NULL AND amount_max_cents IS NULL""",
                     (tx["merchant"],),
                 )
                 conn.execute(
@@ -378,6 +382,9 @@ class RuleIn(BaseModel):
     match_type: Literal["contains", "regex", "merchant"] = "contains"
     category_id: int
     priority: int = 0
+    # optional amount limits in cents, sign ignored: from min (inclusive) up to below max
+    amount_min_cents: int | None = Field(default=None, ge=0)
+    amount_max_cents: int | None = Field(default=None, gt=0)
 
 
 @app.get("/api/rules")
@@ -397,6 +404,8 @@ def _validate_rule(body: RuleIn) -> None:
         compile_rule(body.pattern, body.match_type)
     except re.error as e:
         raise HTTPException(400, f"Invalid regex: {e}")
+    if body.amount_min_cents is not None and body.amount_max_cents is not None and body.amount_min_cents >= body.amount_max_cents:
+        raise HTTPException(400, "The lower amount limit must be below the upper one")
 
 
 @app.post("/api/rules")
@@ -404,8 +413,9 @@ def create_rule(body: RuleIn):
     _validate_rule(body)
     with session() as conn:
         cur = conn.execute(
-            "INSERT INTO rules(pattern, match_type, category_id, priority, source) VALUES (?, ?, ?, ?, 'user')",
-            (body.pattern.strip(), body.match_type, body.category_id, body.priority),
+            """INSERT INTO rules(pattern, match_type, category_id, priority, source, amount_min_cents, amount_max_cents)
+               VALUES (?, ?, ?, ?, 'user', ?, ?)""",
+            (body.pattern.strip(), body.match_type, body.category_id, body.priority, body.amount_min_cents, body.amount_max_cents),
         )
         changed = recategorize_all(conn)
         return {"id": cur.lastrowid, "recategorized": changed}
@@ -416,8 +426,10 @@ def update_rule(rule_id: int, body: RuleIn):
     _validate_rule(body)
     with session() as conn:
         conn.execute(
-            "UPDATE rules SET pattern = ?, match_type = ?, category_id = ?, priority = ? WHERE id = ?",
-            (body.pattern.strip(), body.match_type, body.category_id, body.priority, rule_id),
+            """UPDATE rules SET pattern = ?, match_type = ?, category_id = ?, priority = ?,
+                                amount_min_cents = ?, amount_max_cents = ? WHERE id = ?""",
+            (body.pattern.strip(), body.match_type, body.category_id, body.priority,
+             body.amount_min_cents, body.amount_max_cents, rule_id),
         )
         return {"recategorized": recategorize_all(conn)}
 
@@ -433,10 +445,13 @@ def delete_rule(rule_id: int):
 def preview_rule(body: RuleIn):
     """How many transactions would this rule match?"""
     _validate_rule(body)
-    rule = CompiledRule(0, compile_rule(body.pattern, body.match_type), body.category_id, body.match_type == "merchant")
+    rule = CompiledRule(
+        0, compile_rule(body.pattern, body.match_type), body.category_id, body.match_type == "merchant",
+        body.amount_min_cents, body.amount_max_cents,
+    )
     with session() as conn:
-        rows = conn.execute("SELECT merchant, raw_text FROM transactions").fetchall()
-    hits = [r["merchant"] for r in rows if rule.matches(r["merchant"], r["raw_text"])]
+        rows = conn.execute("SELECT merchant, raw_text, amount_cents FROM transactions").fetchall()
+    hits = [r["merchant"] for r in rows if rule.matches(r["merchant"], r["raw_text"], r["amount_cents"])]
     return {"matches": len(hits), "merchants": sorted(set(hits))[:20]}
 
 

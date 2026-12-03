@@ -175,7 +175,7 @@ def summary(conn: sqlite3.Connection, month: str) -> dict:
                    -SUM(t.amount_cents) AS spent, COUNT(*) AS n
             FROM transactions t LEFT JOIN categories c ON c.id = t.category_id
             WHERE t.date >= ? AND t.date < ? AND {_KIND} = 'expense'
-            GROUP BY t.merchant ORDER BY spent DESC LIMIT 10""",
+            GROUP BY t.merchant ORDER BY spent DESC""",
         (start, end),
     ).fetchall()
 
@@ -195,7 +195,7 @@ def summary(conn: sqlite3.Connection, month: str) -> dict:
         "totals": _totals(conn, start, end),
         "previous_totals": _totals(conn, p_start, p_end),
         "categories": categories,
-        "top_merchants": [
+        "merchants": [  # all of them, biggest spending first
             {"merchant": r["merchant"], "category": r["category"], "amount": r["spent"] / 100, "count": r["n"]}
             for r in merchants
         ],

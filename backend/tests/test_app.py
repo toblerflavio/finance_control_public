@@ -42,8 +42,8 @@ def test_parse_sgkb_account():
     by_merchant = {t.merchant: t for t in txs}
     assert by_merchant["Burger King Bern"].amount_cents == -1890
     assert by_merchant["Burger King Bern"].date == "2026-11-16"  # valuta, not booking date
-    assert by_merchant["Muster Software Ag"].amount_cents == 580000
-    assert by_merchant["Muster Software Ag"].tx_type == "incoming"
+    assert by_merchant["Muster Software AG"].amount_cents == 580000
+    assert by_merchant["Muster Software AG"].tx_type == "incoming"
     assert by_merchant["Coop"].tx_type == "card"
     assert by_merchant["avec"].amount_cents == -1250
     assert by_merchant["Helsana Versicherungen AG"].tx_type == "payment"
@@ -92,7 +92,7 @@ def test_default_categories(client):
     assert cats["Helsana Versicherungen AG"] == "Health & Insurance"
     assert cats["Swisscom"] == "Telecom & Internet"
     # an employer the rules don't know: plain income until you add a rule for it
-    assert cats["Muster Software Ag"] == "Other Income"
+    assert cats["Muster Software AG"] == "Other Income"
     assert cats["Viseca"] == "Credit Card Bill"
     assert cats["Card payment received"] == "Credit Card Bill"
     assert cats["Transfer to own account"] == "Savings & Pension"
@@ -131,6 +131,65 @@ def test_manual_category_survives_rule_changes(client):
     client.post("/api/rules", json={"pattern": "swisscom", "category_id": cats["Shopping & Clothing"]})
     tx = client.get("/api/transactions", params={"merchant": "Swisscom"}).json()[0]
     assert tx["category"] == "Other Expenses"
+
+
+
+def test_rule_with_amount_limit(client):
+    upload_bytes(client, card_csv([("Fuelstop", "2026-03-01", 12.5), ("Fuelstop", "2026-03-05", 40.0), ("Fuelstop", "2026-03-09", 85.3)]))
+    cats = {c["name"]: c["id"] for c in client.get("/api/categories").json()}
+    body = {"pattern": "fuelstop", "category_id": cats["Car & Parking"], "amount_min_cents": 4000}
+    assert client.post("/api/rules/preview", json=body).json()["matches"] == 2
+    client.post("/api/rules", json=body)
+    by_amount = {t["amount"]: t["category"] for t in client.get("/api/transactions", params={"merchant": "Fuelstop"}).json()}
+    assert by_amount[-40.0] == by_amount[-85.3] == "Car & Parking" and by_amount[-12.5] != "Car & Parking"
+    # "apply to all of this merchant" doesn't remove the amount rule, and the amount rule still wins
+    small = next(t for t in client.get("/api/transactions", params={"merchant": "Fuelstop"}).json() if t["amount"] == -12.5)
+    client.patch(f"/api/transactions/{small['id']}", json={"category_id": cats["Other Expenses"], "remember": True})
+    by_amount = {t["amount"]: t["category"] for t in client.get("/api/transactions", params={"merchant": "Fuelstop"}).json()}
+    assert by_amount == {-12.5: "Other Expenses", -40.0: "Car & Parking", -85.3: "Car & Parking"}
+
+
+def test_merchant_rule_beats_text_rule_of_same_length(client):
+    upload_bytes(client, card_csv([("Fuelstop", "2026-03-01", 12.5)]))
+    cats = {c["name"]: c["id"] for c in client.get("/api/categories").json()}
+    client.post("/api/rules", json={"pattern": "fuelstop", "category_id": cats["Groceries"]})
+    tx = client.get("/api/transactions", params={"merchant": "Fuelstop"}).json()[0]
+    client.patch(f"/api/transactions/{tx['id']}", json={"category_id": cats["Other Expenses"], "remember": True})
+    assert client.get("/api/transactions", params={"merchant": "Fuelstop"}).json()[0]["category"] == "Other Expenses"
+
+
+def test_rule_amount_limits_must_be_ordered(client):
+    cats = {c["name"]: c["id"] for c in client.get("/api/categories").json()}
+    r = client.post("/api/rules", json={"pattern": "x", "category_id": cats["Groceries"], "amount_min_cents": 5000, "amount_max_cents": 1000})
+    assert r.status_code == 400
+
+
+def test_summary_lists_all_merchants(client):
+    names = [f"Shop {c}" for c in "ABCDEFGHIJKL"]  # more than the old top 10
+    upload_bytes(client, card_csv([(n, "2026-03-01", 10.0 + i) for i, n in enumerate(names)]))
+    merchants = client.get("/api/summary", params={"month": "2026-03"}).json()["merchants"]
+    assert [m["merchant"] for m in merchants] == names[::-1]
+
+
+def test_merchant_spelling_follows_existing_one(client):
+    upload_bytes(client, card_csv([("StreamFlix", "2026-03-01", 5.0)]))
+    upload_bytes(client, card_csv([("STREAMFLIX", "2026-04-01", 5.0), ("ACME SERVICES AG", "2026-04-03", 335.0)]))
+    names = {t["merchant"] for t in client.get("/api/transactions").json()}
+    assert "StreamFlix" in names and "Streamflix" not in names
+    assert "Acme Services AG" in names
+
+
+def test_unify_merchant_spellings_migration(client):
+    from app.db import _unify_merchant_spellings, session
+
+    upload_bytes(client, card_csv([("Sunrise GmbH", "2026-03-01", 50.0)]))
+    with session() as conn:
+        conn.execute("UPDATE transactions SET merchant = 'Sunrise Gmbh'")
+        for m in ("Sunrise GmbH", "Sunrise Gmbh"):
+            conn.execute("INSERT INTO recurring_marks(merchant, frequency, amount, status, marked_at) VALUES (?, 'monthly', 50, 'cancelled', '2026-04-01')", (m,))
+        _unify_merchant_spellings(conn)
+        assert [r[0] for r in conn.execute("SELECT DISTINCT merchant FROM transactions")] == ["Sunrise GmbH"]
+        assert [r[0] for r in conn.execute("SELECT merchant FROM recurring_marks")] == ["Sunrise GmbH"]
 
 
 # ---------------------------------------------------------------- recurring detection

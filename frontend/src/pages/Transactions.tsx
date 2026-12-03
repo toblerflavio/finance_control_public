@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, Category, Transaction } from "../api";
-import { day, money, monthLabel, periodLabel, cur } from "../format";
+import { day, lastWeek, money, monthLabel, periodLabel, weekLabel, cur } from "../format";
 import { navigate } from "../App";
 
 export function CategorySelect({
@@ -46,12 +46,13 @@ export default function Transactions({ params }: { params: URLSearchParams }) {
   const [categories, setCategories] = useState<Category[]>([]);
   const [rows, setRows] = useState<Transaction[] | null>(null);
   const [search, setSearch] = useState(params.get("q") ?? "");
-  const [remember, setRemember] = useState(true);
+  const [remember, setRemember] = useState(false);
   const [flash, setFlash] = useState<string | null>(null);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [bulkCat, setBulkCat] = useState<number | null>(null);
 
   const month = params.get("month") ?? "";
+  const prevWeek = lastWeek(); // Monday to Sunday
   const category = params.get("category");
   const uncategorized = params.get("uncategorized") === "1";
   const merchant = params.get("merchant") ?? "";
@@ -146,7 +147,8 @@ export default function Transactions({ params }: { params: URLSearchParams }) {
       <div className="toolbar">
         <select value={month} onChange={(e) => setFilter({ month: e.target.value })} aria-label="Month">
           <option value="">All months</option>
-          {month.includes("-W") && <option value={month}>{periodLabel(month)}</option>}
+          <option value={prevWeek}>Last week ({weekLabel(prevWeek).split(" · ")[1]})</option>
+          {month.includes("-W") && month !== prevWeek && <option value={month}>{periodLabel(month)}</option>}
           {[...new Set(months.map((m) => m.slice(0, 4)))].map((y) => (
             <option key={y} value={y}>
               Whole year {y}

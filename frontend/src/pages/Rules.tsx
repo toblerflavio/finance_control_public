@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, Category, CategoryKind, Rule } from "../api";
 import { CategorySelect } from "./Transactions";
+import { cur, money } from "../format";
 
 const KIND_LABEL: Record<CategoryKind, string> = {
   expense: "Spending",
@@ -22,10 +23,22 @@ export default function Rules() {
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
-  const [draft, setDraft] = useState<{ pattern: string; match_type: Rule["match_type"]; category_id: number | null }>({
+  const [draft, setDraft] = useState<{ pattern: string; match_type: Rule["match_type"]; category_id: number | null; min: string; max: string }>({
     pattern: "",
     match_type: "contains",
     category_id: null,
+    min: "",
+    max: "",
+  });
+  // amount typed by you -> cents; empty = no limit
+  const toCents = (v: string) => (v.trim() === "" ? null : Math.round(parseFloat(v) * 100));
+  const draftRule = () => ({
+    pattern: draft.pattern,
+    match_type: draft.match_type,
+    category_id: draft.category_id ?? 0,
+    priority: 0,
+    amount_min_cents: toCents(draft.min),
+    amount_max_cents: toCents(draft.max),
   });
   const [preview, setPreview] = useState<{ matches: number; merchants: string[] } | null>(null);
   const [newCat, setNewCat] = useState<{ name: string; kind: CategoryKind }>({ name: "", kind: "expense" });
@@ -42,7 +55,7 @@ export default function Rules() {
     const t = setTimeout(
       () =>
         api
-          .previewRule({ pattern: draft.pattern, match_type: draft.match_type, category_id: draft.category_id ?? 0, priority: 0 })
+          .previewRule(draftRule())
           .then((p) => {
             setPreview(p);
             setErr(null);
@@ -51,14 +64,14 @@ export default function Rules() {
       300,
     );
     return () => clearTimeout(t);
-  }, [draft.pattern, draft.match_type]);
+  }, [draft.pattern, draft.match_type, draft.min, draft.max]);
 
   async function addRule() {
     if (!draft.pattern.trim() || draft.category_id == null) return;
     try {
-      const r = await api.createRule({ pattern: draft.pattern, match_type: draft.match_type, category_id: draft.category_id, priority: 0 });
+      const r = await api.createRule(draftRule());
       setMsg(`Rule added — ${r.recategorized} transaction(s) changed category.`);
-      setDraft({ pattern: "", match_type: draft.match_type, category_id: draft.category_id });
+      setDraft({ ...draft, pattern: "", min: "", max: "" });
       load();
     } catch (e) {
       setErr(String((e as Error).message));
@@ -123,7 +136,7 @@ export default function Rules() {
         <section className="card">
           <div className="card-head">
             <h2>Rules</h2>
-            <span className="sub">matched against merchant name + original booking text, case-insensitive</span>
+            <span className="sub">matched against merchant name + original booking text, case-insensitive; optional amount limits ignore the sign</span>
           </div>
           <div className="toolbar">
             <select value={draft.match_type} onChange={(e) => setDraft({ ...draft, match_type: e.target.value as Rule["match_type"] })}>
@@ -137,6 +150,26 @@ export default function Rules() {
               value={draft.pattern}
               onChange={(e) => setDraft({ ...draft, pattern: e.target.value })}
               onKeyDown={(e) => e.key === "Enter" && addRule()}
+            />
+            <input
+              type="number"
+              min="0"
+              step="0.05"
+              placeholder={`from ${cur()}`}
+              title="Only amounts of at least this size (optional)"
+              style={{ width: 90 }}
+              value={draft.min}
+              onChange={(e) => setDraft({ ...draft, min: e.target.value })}
+            />
+            <input
+              type="number"
+              min="0"
+              step="0.05"
+              placeholder={`below ${cur()}`}
+              title="Only amounts smaller than this (optional)"
+              style={{ width: 90 }}
+              value={draft.max}
+              onChange={(e) => setDraft({ ...draft, max: e.target.value })}
             />
             <span className="dim">→</span>
             <CategorySelect categories={categories} value={draft.category_id} onChange={(id) => setDraft({ ...draft, category_id: id })} className="" />
@@ -244,6 +277,7 @@ function RuleRow({ r, onDelete }: { r: Rule; onDelete: () => void }) {
     <tr>
       <td>
         <span className="dim">{MATCH_LABEL[r.match_type]}</span> <code>{r.pattern}</code>
+        {amountLimit(r) && <span className="dim"> · {amountLimit(r)}</span>}
       </td>
       <td>{r.category}</td>
       <td className="num">
@@ -253,4 +287,12 @@ function RuleRow({ r, onDelete }: { r: Rule; onDelete: () => void }) {
       </td>
     </tr>
   );
+}
+
+function amountLimit(r: Rule): string | null {
+  const amt = (c: number) => `${cur()} ${money(c / 100)}`;
+  if (r.amount_min_cents != null && r.amount_max_cents != null) return `from ${amt(r.amount_min_cents)} to below ${amt(r.amount_max_cents)}`;
+  if (r.amount_min_cents != null) return `from ${amt(r.amount_min_cents)}`;
+  if (r.amount_max_cents != null) return `below ${amt(r.amount_max_cents)}`;
+  return null;
 }

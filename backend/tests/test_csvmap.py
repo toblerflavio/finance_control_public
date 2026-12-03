@@ -94,7 +94,7 @@ def test_unknown_bank_csv_is_set_up_once(client):
     txs = {t["merchant"]: t for t in client.get("/api/transactions").json()}
     assert txs["Migros"]["category"] == "Groceries"
     assert txs["TWINT from Max Muster"]["tx_type"] == "p2p_in"
-    assert txs["Muster Software Ag Lohn Oktober"]["category"] == "Salary"  # "Lohn" in the text
+    assert txs["Muster Software AG Lohn Oktober"]["category"] == "Salary"  # "Lohn" in the text
     formats = client.get("/api/import/formats").json()
     assert [f["name"] for f in formats] == ["Other bank CSV"]
 

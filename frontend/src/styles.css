@@ -133,6 +133,8 @@ main { flex: 1; min-width: 0; padding: 24px 32px 48px; max-width: 1280px; }
 
 /* ---------- tables ---------- */
 .table-wrap { overflow-x: auto; }
+/* a long list in a fixed space: about 10 two-line rows, then it scrolls */
+.scroll-list { max-height: 550px; overflow-y: auto; }
 table { width: 100%; border-collapse: collapse; }
 th { text-align: left; font-weight: 500; color: var(--muted); font-size: 12px; padding: 8px 10px; border-bottom: 1px solid var(--grid); white-space: nowrap; }
 td { padding: 8px 10px; border-bottom: 1px solid var(--grid); vertical-align: middle; }
